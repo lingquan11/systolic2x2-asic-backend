@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Icarus Verilog and Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+      - name: Compile all RTL with iverilog
+        run: iverilog -g2005 -tnull rtl/*.v
+      - name: Synthesis smoke test with existing synth script
+        run: |
+          cd rtl
+          mkdir -p logs
+          yosys ../synth/synth.ys
