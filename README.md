@@ -1,16 +1,33 @@
 [English](#english) | [中文](#中文)
 
+![Verilog](https://img.shields.io/badge/Verilog-111111?style=flat-square) ![SKY130](https://img.shields.io/badge/SKY130-555555?style=flat-square) ![License: MIT](https://img.shields.io/badge/License:_MIT-555555?style=flat-square)
+
 ---
 
 ## English
 
 # systolic2x2: The Full Open-Source ASIC Backend Flow for a 2×2 Systolic Array
 
+**Contents**
+
+- [What This Is](#what-this-is)
+- [How the Backend Was Implemented](#how-the-backend-was-implemented)
+- [How Far It Got](#how-far-it-got)
+- [Defects and Limitations](#defects-and-limitations)
+- [Directory](#directory)
+- [How to Reproduce (Read Before You Run)](#how-to-reproduce-read-before-you-run)
+- [What the Repository Contains](#what-the-repository-contains)
+- [My Own Takeaways](#my-own-takeaways)
+
 ## What This Is
 
 A digital IC design of a 2×2 output-stationary systolic array (8-bit signed inputs, 32-bit signed outputs). After the front end (SPEC, RTL, functional verification, logic synthesis) was completed and accepted, the backend was run end to end with an open-source EDA toolchain and the SKY130 open PDK: formal equivalence → technology mapping → STA → placement and routing → GDS → DRC/LVS.
 
 ## How the Backend Was Implemented
+
+![ASIC backend flow](docs/backend-flow.svg)
+
+*The backend flow and where each stage landed; timing is the one stage not fully closed (see Defects and Limitations).*
 
 Toolchain: Yosys/eqy (OSS CAD Suite), OpenSTA, OpenROAD, Magic, Netgen, KLayout; the PDK is sky130A (sky130_fd_sc_hd library, single tt_025C_1v80 corner).
 
@@ -69,11 +86,26 @@ This backend flow was executed by a Coding Agent under AI orchestration; my role
 
 # systolic2x2：2×2脉动阵列的开源ASIC后端全流程
 
+**目录**
+
+- [这是什么](#这是什么)
+- [后端怎么实现](#后端怎么实现)
+- [实现到哪一步](#实现到哪一步)
+- [缺陷与限定](#缺陷与限定)
+- [目录](#目录)
+- [怎么复现（读懂再跑）](#怎么复现读懂再跑)
+- [仓库内容说明](#仓库内容说明)
+- [关于我自己的沉淀](#关于我自己的沉淀)
+
 ## 这是什么
 
 2×2输出驻留脉动阵列（8位有符号输入、32位有符号输出）的数字IC设计。前端（SPEC、RTL、功能验证、逻辑综合）完成并验收后，用开源EDA工具链与SKY130开源PDK把后端完整跑了一遍：形式等价→工艺映射→STA→布局布线→GDS→DRC/LVS。
 
 ## 后端怎么实现
+
+![ASIC 后端流程](docs/backend-flow.svg)
+
+*后端流程与每一步的落点；时序是唯一没有完全收敛的一步（见「缺陷与限定」）。*
 
 工具链：Yosys/eqy（OSS CAD Suite）、OpenSTA、OpenROAD、Magic、Netgen、KLayout；PDK为sky130A（sky130_fd_sc_hd库，tt_025C_1v80单角）。
 
