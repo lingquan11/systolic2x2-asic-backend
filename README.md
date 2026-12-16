@@ -6,79 +6,79 @@
 
 ## English
 
-# systolic2x2: The Full Open-Source ASIC Backend Flow for a 2×2 Systolic Array
+# systolic2x2: Open-Source SKY130 ASIC Backend Flow for a 2×2 Systolic Array
 
 **Contents**
 
 - [What This Is](#what-this-is)
-- [How the Backend Was Implemented](#how-the-backend-was-implemented)
-- [How Far It Got](#how-far-it-got)
-- [Defects and Limitations](#defects-and-limitations)
-- [Directory](#directory)
+- [Backend Flow](#backend-flow)
+- [Results by Stage](#results-by-stage)
+- [Known Issues and Limitations](#known-issues-and-limitations)
+- [Repository Layout](#repository-layout)
 - [How to Reproduce (Read Before You Run)](#how-to-reproduce-read-before-you-run)
 - [What the Repository Contains](#what-the-repository-contains)
-- [My Own Takeaways](#my-own-takeaways)
+- [Personal Note](#personal-note)
 
 ## What This Is
 
-A digital IC design of a 2×2 output-stationary systolic array (8-bit signed inputs, 32-bit signed outputs). After the front end (SPEC, RTL, functional verification, logic synthesis) was completed and accepted, the backend was run end to end with an open-source EDA toolchain and the SKY130 open PDK: formal equivalence → technology mapping → STA → placement and routing → GDS → DRC/LVS.
+A 2×2 output-stationary systolic array in Verilog (8-bit signed inputs, 32-bit signed outputs). After the front end (spec, RTL, functional verification, and generic logic synthesis) passed acceptance, the design was taken through an end-to-end open-source ASIC backend flow on the SKY130 PDK: formal equivalence → technology mapping → STA → placement and routing → GDS → DRC/LVS.
 
-## How the Backend Was Implemented
+## Backend Flow
 
 ![ASIC backend flow](docs/backend-flow.svg)
 
-*The backend flow and where each stage landed; timing is the one stage not fully closed (see Defects and Limitations).*
+*Stages of the SKY130 backend run; setup timing is the one stage that did not fully close (see [Known Issues and Limitations](#known-issues-and-limitations)).*
 
-Toolchain: Yosys/eqy (OSS CAD Suite), OpenSTA, OpenROAD, Magic, Netgen, KLayout; the PDK is sky130A (sky130_fd_sc_hd library, single tt_025C_1v80 corner).
+Toolchain: Yosys/eqy (OSS CAD Suite), OpenSTA, OpenROAD, Magic, Netgen, and KLayout on `sky130A` (`sky130_fd_sc_hd`, single `tt_025C_1v80` corner).
 
-1. Formal equivalence: eqy partitioned proof. In the first version, partitioning split the same physical net into several unrelated inputs, and 28 partitions reported false counterexamples; after flattening merged the aliased nets, 17 of 21 partitions PASSed, and the remaining 4 accumulation partitions ran the PDR engine for a long time without a conclusion, so a combinational proof cut at register boundaries filled the gap (prove each register's next-state function one by one, with a negative control verifying that the proof flow itself is valid), and sequential equivalence followed by induction over cycles.
-2. Technology mapping: the delivered netlist is behavioral, so it was re-synthesized and then mapped to sky130 standard cells: 2243 cells, area 19215 µm², 182 flip-flops.
-3. STA: OpenSTA analysis; the SDC is a 10 ns trial assumption (not a design specification), single tt corner.
-4. Physical flow: LibreLane was incompatible with the older local OpenROAD, so a direct scripted OpenROAD flow was used instead: floorplan (216.64×216.64 µm) → tapcell → power network → placement → repair_design → CTS → repair_timing → routing; detailed routing violations converged from 984 to 0; the DEF was written out to GDS (7.37 MB) via Magic, and the instance count KLayout read back from the GDS matches the DEF.
-5. DRC/LVS: Magic ran a full DRC under the sky130A rules; for LVS, Magic extracted the layout and Netgen compared it against the post-layout netlist exported from the DEF.
+1. Formal equivalence (`eqy` + register-cut combinational proof): In the initial unflattened `eqy` run, partitioning split aliased physical nets into independent inputs and produced false counterexamples on 28 partitions. Flattening merged those aliases: 17 of 21 partitions passed, while the 4 accumulator partitions timed out in ABC's PDR engine without converging. To close the gap, we cut at register boundaries (`expose -cut -dff`) and proved every register's next-state function combinationally (checked with a fault-injected negative control), establishing sequential equivalence by cycle induction.
+2. Technology mapping: Because the front-end handoff netlist (`synth/systolic2x2_netlist.v`) still contains behavioral Verilog constructs, it was re-synthesized and mapped to `sky130_fd_sc_hd` standard cells (2243 cells, 19215 µm² cell area, 182 flip-flops).
+3. Static timing analysis (STA): Analyzed in OpenSTA at the single `tt_025C_1v80` corner under a 10 ns trial SDC clock (an exploratory target, not a design spec).
+4. Place and route: LibreLane was incompatible with the machine's older 2022 OpenROAD build, so physical implementation ran via a direct OpenROAD Tcl script: floorplan (216.64 × 216.64 µm) → tapcells → PDN → placement → `repair_design` → CTS → `repair_timing` → routing. Detailed routing violations dropped from 984 to 0. Magic wrote the final DEF out to GDS (7.37 MB), and KLayout confirmed the GDS top-level instance count matches the DEF.
+5. DRC and LVS: Magic ran full DRC under `sky130A` rules; for LVS, Magic extracted SPICE from the layout and Netgen compared it against the post-route netlist exported from the final DEF.
 
-## How Far It Got
+## Results by Stage
 
-- Formal equivalence: PASS (under the combinational-argument framing; limitations in the next section)
-- Technology mapping: done, 2243 cells / 19215 µm²
-- STA: done, but setup did not converge. The directly synthesized WNS was −1.69 ns; after routing, the main figure is −0.25 ns (the other parasitic views are −0.50 ns and +0.001 ns, of which +0.001 ns ignores wire capacitance and is not trustworthy); hold is met; the post-routing equivalent fmax is about 97.6 MHz. The critical path is the 23-level carry chain of the multiplier feeding directly into the 32-bit accumulator, and all violating endpoints are in the accumulator's high bits.
-- Physical flow: done, 0 routing violations, GDS produced
+- Formal equivalence: PASS (under the partitioned + register-cut combinational argument; caveats below)
+- Technology mapping: complete — 2243 cells, 19215 µm²
+- STA: complete, but setup timing did not close. Pre-layout (post-synthesis) WNS was −1.69 ns; post-route WNS is −0.25 ns under our primary parasitic estimate (`-placement` + `met2` wire RC; `-global_routing` gives −0.50 ns, while `+0.001 ns` omits wire capacitance and is untrustworthy). Hold timing is met (+0.31 ns), giving an implied post-route fmax of ~97.6 MHz. The critical path runs through the multiplier into a 23-stage `maj3_1` carry chain feeding the 32-bit accumulator, and every violating endpoint sits in upper accumulator bits.
+- Place and route: complete — 0 routing violations, GDS written
 - DRC: 0 violations
-- LVS: Circuits match uniquely (devices 2295 = 2295, nets 2332 = 2332)
+- LVS: `Circuits match uniquely` (devices 2295 = 2295, nets 2332 = 2332)
 - DFT: not performed
 
-## Defects and Limitations
+## Known Issues and Limitations
 
-1. Timing not converged: under the 10 ns target, routing still leaves 0.25 ns; the constraint was not relaxed, and no rerun with stronger timing repair was done either. The root cause is the over-long accumulator carry chain; the structural fix is to add a pipeline stage between the multiply and the accumulate, which was not done.
-2. Not a foundry sign-off: the DRC/LVS are open-source rule implementations; no dedicated checks such as antenna or density were done; STA has only the tt corner, the parasitics are estimates (no post-routing RC extraction), and the SDC is a trial assumption rather than a real specification.
-3. The equivalence conclusion rests on a combinational argument: eqy itself never reported PASS on the full design; the conclusion is stitched together from the partitioned proofs plus the register-cut proofs; no formal equivalence was run between the mapped netlist and the delivered netlist, and the LVS compared the netlist exported from the DEF, not the mapped netlist.
-4. During LVS extraction, the li1/mcon shapes in the fill cell library copies were removed; whether the li1 of the fill cells in the actual GDS causes false connectivity is outside this run's coverage.
-5. Low flow engineering maturity: OpenROAD is an old 2022 version with a hand-written script flow, and the standard LibreLane flow was never brought up; operational incidents such as empty runs falsely succeeding and logs being overwritten did occur, and are all recorded as they happened in the process log.
-6. Small scale: only a 2×2 teaching-grade design; unverified at larger scales or higher utilization.
+1. Setup timing not closed: Post-route timing still misses the 10 ns target by 0.25 ns (WNS −0.25 ns). Neither relaxing the clock constraint nor rerunning stronger timing repair was attempted. The bottleneck is the combinational multiply-into-32-bit-accumulate carry chain; the proper architectural fix is adding a pipeline register between multiply and accumulate, which was left undone.
+2. Not foundry sign-off: DRC and LVS use open-source rule decks, without antenna or metal-density sign-off checks. STA ran at a single `tt` corner using estimated parasitics (no post-route SPEF/RC extraction), and the 10 ns SDC is a trial assumption rather than a system requirement.
+3. Stitched equivalence proof: `eqy` never reported a single full-chip PASS; equivalence combines 17 `eqy` partitions with register-cut combinational proofs on the 4 accumulators. Moreover, no formal check was run between `synth/systolic2x2_netlist.v` and the re-synthesized `sky130` mapped netlist, and LVS compared layout against the DEF-exported post-route netlist rather than the pre-layout mapped netlist.
+4. Fill-cell modification during LVS extraction: LVS extracted against a copy of the standard-cell GDS with `li1`/`mcon` shapes stripped from 8 fill cells. Whether fill-cell `li1` shapes in the actual GDS create unintended connectivity is not covered by this LVS check.
+5. Fragile, ad-hoc flow scripts: Physical design used a custom Tcl script on an older 2022 OpenROAD build rather than LibreLane. Operational hiccups along the way (a zero-byte Tcl file exiting with code 0, overwritten logs, and a redirected `report_design_area` failing at the end of `flow.tcl`) are documented candidly in the session records.
+6. Toy scale: This is a classroom-sized 2×2 array and does not test larger arrays or high core utilization.
 
-## Directory
+## Repository Layout
 
 | Path | Contents |
 |---|---|
-| `rtl/` | RTL (`systolic2x2.v`), self-checking testbench, golden model `golden.py`, test vectors |
-| `synth/` | Yosys synthesis scripts, statistics and the generic netlist |
-| `backend/` | Physical flow script `flow.tcl`, SDC, sky130 mapped netlist, STA/DRC/LVS reports, final DEF |
-| `docs/` | `SPEC.md` specification, `RESULT.md` front-end results, `BACKEND_RESULT.md` backend results and tool versions |
+| [rtl/](rtl/) | RTL (`systolic2x2.v`), self-checking testbench (`tb_systolic2x2.v`), golden model (`golden.py`), test vectors |
+| [synth/](synth/) | Yosys synthesis script (`synth.ys`), cell statistics, generic netlist |
+| [backend/](backend/) | OpenROAD script (`flow.tcl`), SDC, mapped `sky130` netlist, STA/DRC/LVS reports, final DEF |
+| [docs/](docs/) | `SPEC.md` (spec), `RESULT.md` (front-end results), `BACKEND_RESULT.md` (backend results & tool versions, in Chinese) |
 
 ## How to Reproduce (Read Before You Run)
 
-- Tools and versions are in Section 2 of `docs/BACKEND_RESULT.md`: Yosys 0.70, OpenSTA 2.3.1, OpenROAD 2.0_3175 (old 2022 version), Magic 8.3.678, Netgen 1.5.272, KLayout 0.30.13, PDK sky130A.
-- Front-end simulation (in the `rtl/` directory; the testbench reads `vectors.hex` from the current directory): `iverilog -g2005 -o sim tb_systolic2x2.v systolic2x2.v && vvp sim`. The command is given according to the file layout and **has not been re-tested in this repository**; `docs/RESULT.md` records the results from iverilog 12.0.
-- Synthesis (in the `rtl/` directory; the script reads `systolic2x2.v` by relative path and writes `logs/`): `mkdir -p logs && yosys ../synth/synth.ys`. Also not re-tested in this repository.
-- Backend: the paths in `backend/flow.tcl` (`/home/hatch/workspace/...`) are absolute paths on the author's machine; running it directly will fail — change them to your own PDK and working directory first. **This flow has no one-click reproduction**; the repository preserves evidence and scripts, not a portable flow.
+- Tool versions (Section 2 of [docs/BACKEND_RESULT.md](docs/BACKEND_RESULT.md)): Yosys 0.70, OpenSTA 2.3.1, OpenROAD `2.0_3175` (2022 build), Magic 8.3.678, Netgen 1.5.272, KLayout 0.30.13, PDK `sky130A`.
+- Front-end simulation (run inside `rtl/`, since the testbench loads `vectors.hex` from the working directory): `iverilog -g2005 -o sim tb_systolic2x2.v systolic2x2.v && vvp sim`. This command is written to match the directory layout and **has not been re-run in this standalone repo**; [docs/RESULT.md](docs/RESULT.md) records the original `iverilog` 12.0 run.
+- Generic synthesis (run inside `rtl/`, where `../synth/synth.ys` reads `systolic2x2.v` and writes `logs/`): `mkdir -p logs && yosys ../synth/synth.ys`. (Compile and generic synthesis smoke-check in `.github/workflows/ci.yml`.)
+- Backend: `backend/flow.tcl` hardcodes `/home/hatch/workspace/...` paths from the original machine and will fail out of the box unless pointed to your local `PDK_ROOT` and work directory. **There is no one-command build**; this repository archives the scripts and evidence rather than a portable turnkey flow.
 
 ## What the Repository Contains
 
-This repository contains the RTL and testbench, the golden model, the synthesis netlist, the sky130 mapped netlist, the STA/DRC/LVS reports and the final DEF. The GDS is a binary file (7.37 MB) and is not stored in this repository; it is kept in the full delivery package systolic2x2_full.zip; the per-round backend process records are the original logs listed in docs/BACKEND_RESULT.md (not in this repository).
+Included here: RTL, testbench, golden model, generic synthesis netlist, mapped `sky130` netlist, STA/DRC/LVS reports, and the final DEF. Because the final GDS is a 7.37 MB binary, it is kept in the external archive `systolic2x2_full.zip` rather than committed to git; round-by-round backend logs listed in [docs/BACKEND_RESULT.md](docs/BACKEND_RESULT.md) also live outside this repository.
 
-## My Own Takeaways
+## Personal Note
 
-This backend flow was executed by a Coding Agent under AI orchestration; my role was setting the goals, setting the acceptance criteria, and reading the conclusions. Many steps along the way I had the AI skip past: why the eqy partitioning reported false counterexamples, how the cut proof is modeled, what each step of the OpenROAD script does, how the DRC/LVS configurations are pinned down — I have not walked through these myself. For now this repository is archived as evidence that "the flow ran through"; my next step is to take one full day and rerun this flow by hand from RTL to GDS, turning the skipped parts into my own understanding. Until then, I will not claim this flow as something I have independently mastered.
+A coding agent executed this backend flow under AI orchestration while I set the goals, defined the acceptance criteria, and reviewed the results. Along the way, I let the agent handle many intermediate details without working through them myself: why unflattened `eqy` partitioning produced false counterexamples, how register-cut equivalence is modeled, what each OpenROAD Tcl command does, and how the Magic/Netgen DRC and LVS setups were debugged. For now, this repository is archived purely as evidence that the end-to-end flow made it from RTL to GDS. My next step is to block out a full day and rerun RTL-to-GDS by hand so those skipped pieces become my own understanding. Until I do that, I will not claim to have mastered this backend flow independently.
 
 ---
 

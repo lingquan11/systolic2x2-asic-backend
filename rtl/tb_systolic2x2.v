@@ -34,7 +34,7 @@ module tb_systolic2x2;
     always #5 clk = ~clk;
 
     task check_eq32;
- input [8*4-1:0] name;
+ input [8*8-1:0] name;
         input signed [31:0] got;
         input signed [31:0] exp;
         input integer grp;
@@ -172,7 +172,7 @@ module tb_systolic2x2;
         rst_n = 1'b1;
  run_phase(4, 6);
 
- // PHASE4: 100 more random-spacing... deterministic spacing 5 with 20 groups
+ // PHASE4: 20 groups at deterministic spacing 5
         $display("PHASE4: 20 groups, spacing 5");
         run_phase(5, 20);
 
